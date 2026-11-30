@@ -385,7 +385,8 @@ function suppressDistantHalos(
   alpha: Uint8ClampedArray,
   width: number,
   height: number,
-  coreThreshold = 150
+  coreThreshold = 150,
+  chromas?: Float32Array
 ): void {
   const n = width * height;
   const nearCore = new Uint8Array(n);
@@ -410,7 +411,12 @@ function suppressDistantHalos(
   }
 
   for (let pi = 0; pi < n; pi++) {
-    if (alpha[pi] > 0 && alpha[pi] < 120 && nearCore[pi] === 0) {
+    if (
+      alpha[pi] > 0 &&
+      alpha[pi] < 120 &&
+      nearCore[pi] === 0 &&
+      (!chromas || chromas[pi] < 18)
+    ) {
       alpha[pi] = 0;
     }
   }
@@ -459,12 +465,14 @@ export function extractSignatureMask(
     };
 
   const signals = new Float32Array(n);
+  const chromas = new Float32Array(n);
   const hist = new Uint32Array(256);
 
   for (let pi = 0; pi < n; pi++) {
     const idx = pi * 4;
     if (data[idx + 3] < 8) {
       signals[pi] = 0;
+      chromas[pi] = 0;
       continue;
     }
     const r = data[idx];
@@ -479,17 +487,29 @@ export function extractSignatureMask(
     const bgLum = 0.299 * br + 0.587 * bg + 0.114 * bb;
 
     const lumDrop = bgLum - pxLum;
+    const dLum = pxLum - bgLum;
+    const cr = r - br - dLum;
+    const cg = g - bg - dLum;
+    const cb = b - bb - dLum;
+    const pureChroma = Math.sqrt(cr * cr + cg * cg + cb * cb);
+
     const colorDist = Math.sqrt((r - br) ** 2 + (g - bg) ** 2 + (b - bb) ** 2);
-    const localSig = Math.max(lumDrop, colorDist * 0.92);
+    const localSig = Math.max(lumDrop, pureChroma * 1.45, colorDist * 0.88);
 
     const gLumDrop = paperRef.lum - pxLum;
+    const gdLum = pxLum - paperRef.lum;
+    const gcr = r - paperRef.r - gdLum;
+    const gcg = g - paperRef.g - gdLum;
+    const gcb = b - paperRef.b - gdLum;
+    const gPureChroma = Math.sqrt(gcr * gcr + gcg * gcg + gcb * gcb);
     const gColorDist = Math.sqrt(
       (r - paperRef.r) ** 2 + (g - paperRef.g) ** 2 + (b - paperRef.b) ** 2
     );
-    const globalSig = Math.max(gLumDrop, gColorDist * 0.92);
+    const globalSig = Math.max(gLumDrop, gPureChroma * 1.35, gColorDist * 0.85);
 
     const sig = Math.max(0, Math.max(localSig, globalSig * 0.85));
     signals[pi] = sig;
+    chromas[pi] = Math.max(pureChroma, gPureChroma);
     if (pi % 4 === 0) {
       const bin = Math.min(255, Math.floor(sig));
       hist[bin]++;
@@ -570,12 +590,12 @@ export function extractSignatureMask(
   }
 
   // Eliminate any soft paper shadow smudge floating outside real ink strokes
-  suppressDistantHalos(rawAlpha, width, height, 150);
+  suppressDistantHalos(rawAlpha, width, height, 115, chromas);
 
-  // Connected-component dust & paper-grain speckle removal (eliminates stray 1-35px specks)
+  // Connected-component dust & paper-grain speckle removal (preserves colored stamp letters)
   if (settings.noiseCleanup > 2) {
-    const minDustArea = Math.round(6 + (settings.noiseCleanup / 100) * 58);
-    const tinyDotArea = Math.max(4, Math.round(minDustArea * 0.42));
+    const minDustArea = Math.round(5 + (settings.noiseCleanup / 100) * 52);
+    const tinyDotArea = Math.max(3, Math.round(minDustArea * 0.35));
     const visited = new Uint8Array(n);
     const queue = new Int32Array(n);
     const compIndices: number[] = [];
@@ -589,12 +609,14 @@ export function extractSignatureMask(
       compIndices.length = 0;
 
       let maxSig = 0;
+      let maxChroma = 0;
       let maxA = 0;
 
       while (head < tail) {
         const pi = queue[head++];
         compIndices.push(pi);
         if (signals[pi] > maxSig) maxSig = signals[pi];
+        if (chromas[pi] > maxChroma) maxChroma = chromas[pi];
         if (rawAlpha[pi] > maxA) maxA = rawAlpha[pi];
 
         const x = pi % width;
@@ -616,9 +638,12 @@ export function extractSignatureMask(
       }
 
       const area = compIndices.length;
-      const isTinyDust = area < tinyDotArea;
-      const isMediumSpeck = area < minDustArea && maxSig < baseLow + 48;
-      const isWeakPaperPatch = area < 180 && maxSig < baseLow + 22 && maxA < 235;
+      const isColoredInk = maxChroma >= 22;
+      const isTinyDust = area < (isColoredInk ? 3 : tinyDotArea);
+      const isMediumSpeck =
+        !isColoredInk && area < minDustArea && maxSig < baseLow + 44;
+      const isWeakPaperPatch =
+        !isColoredInk && area < 150 && maxSig < baseLow + 20 && maxA < 225;
 
       if (isTinyDust || isMediumSpeck || isWeakPaperPatch) {
         for (let i = 0; i < area; i++) {
