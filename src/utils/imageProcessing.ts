@@ -14,7 +14,7 @@ import type {
 } from '../types/editor';
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
-export const MAX_WORKING_EDGE = 2400; // Safe high-res limit for mobile & desktop Canvas
+export const MAX_WORKING_EDGE = 3000; // High-res limit for crisp fine strokes & seals
 
 const ALLOWED_MIME_SET = new Set([
   'image/jpeg',
@@ -413,9 +413,9 @@ function suppressDistantHalos(
   for (let pi = 0; pi < n; pi++) {
     if (
       alpha[pi] > 0 &&
-      alpha[pi] < 120 &&
+      alpha[pi] < 110 &&
       nearCore[pi] === 0 &&
-      (!chromas || chromas[pi] < 18)
+      (!chromas || chromas[pi] < 16)
     ) {
       alpha[pi] = 0;
     }
@@ -561,16 +561,17 @@ export function extractSignatureMask(
   }
 
   // Sensitivity 50 -> adaptive floor above paper shadow/grain, scaling cleanly for faint pencil or dark pen
-  const sliderShift = ((50 - settings.sensitivity) / 50) * 28;
-  const adaptiveBase = Math.max(noiseFloor + 18, inkPeak * 0.28);
-  const baseLow = Math.max(12, adaptiveBase + sliderShift);
+  const sliderShift = ((50 - settings.sensitivity) / 50) * 18;
+  const adaptiveBase = Math.max(noiseFloor + 16, inkPeak * 0.27);
+  const minSafeFloor = settings.sensitivity > 88 ? noiseFloor + 2 : noiseFloor + 7;
+  const baseLow = Math.max(minSafeFloor, adaptiveBase + sliderShift);
   const chromaLow = Math.max(
-    10,
-    chromaNoiseFloor + 5 + ((50 - settings.sensitivity) / 50) * 9
+    chromaNoiseFloor + 4,
+    chromaNoiseFloor + 6 + ((50 - settings.sensitivity) / 50) * 7
   );
-  // Crisp anti-aliasing ramp (4 to 14 units, never a wide gray fog)
-  const rampWidth = 4 + (settings.edgeSmoothness / 100) * 14;
-  const chromaRampWidth = 4 + (settings.edgeSmoothness / 100) * 8;
+  // Smooth anti-aliasing & gradation ramp so strokes never break or pixelate (distant smudges stripped by suppressDistantHalos)
+  const rampWidth = 10 + (settings.edgeSmoothness / 100) * 18;
+  const chromaRampWidth = 8 + (settings.edgeSmoothness / 100) * 14;
 
   const rawAlpha = new Uint8ClampedArray(n);
 
@@ -688,8 +689,8 @@ export function extractSignatureMask(
   else if (settings.inkColorMode === 'custom')
     targetTint = hexToRgb(settings.customInkColor);
 
-  const contrastFactor = settings.enhanceContrast
-    ? 1 + (settings.contrastAmount / 100) * 1.4
+  const contrastGamma = settings.enhanceContrast
+    ? 1 + (settings.contrastAmount / 100) * 0.55
     : 1;
 
   for (let pi = 0; pi < n; pi++) {
@@ -707,11 +708,17 @@ export function extractSignatureMask(
     let g = data[idx + 1];
     let b = data[idx + 2];
 
-    // Optional contrast boost (disabled by default so original ink & seal colors stay 100% identical)
+    // Optional hue-preserving luminance contrast boost (disabled by default so original colors stay 100% identical)
     if (settings.enhanceContrast) {
-      r = clampByte((r - 128) * contrastFactor + 128 - settings.contrastAmount * 0.25);
-      g = clampByte((g - 128) * contrastFactor + 128 - settings.contrastAmount * 0.25);
-      b = clampByte((b - 128) * contrastFactor + 128 - settings.contrastAmount * 0.25);
+      const pxLum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const bgLum = Math.max(40, 0.299 * bgR[pi] + 0.587 * bgG[pi] + 0.114 * bgB[pi]);
+      if (pxLum > 1 && pxLum < bgLum) {
+        const rel = Math.max(0.05, Math.min(1, pxLum / bgLum));
+        const scale = Math.max(0.55, Math.pow(rel, contrastGamma - 1));
+        r = clampByte(r * scale);
+        g = clampByte(g * scale);
+        b = clampByte(b * scale);
+      }
     }
 
     // Optional ink color replacement (disabled by default)

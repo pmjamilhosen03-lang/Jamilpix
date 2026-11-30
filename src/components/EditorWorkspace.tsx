@@ -69,7 +69,7 @@ interface HistoryState {
 
 const DEFAULT_SIGNATURE: SignatureSettings = {
   sensitivity: 50,
-  edgeSmoothness: 20,
+  edgeSmoothness: 45,
   noiseCleanup: 30,
   enhanceContrast: false,
   contrastAmount: 35,
