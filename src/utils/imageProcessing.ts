@@ -157,9 +157,8 @@ export async function detectLikelySignatureOrDocument(
     const stepX = Math.max(1, Math.floor(width / 80));
     const stepY = Math.max(1, Math.floor(height / 80));
 
-    let total = 0;
-    let lightNeutral = 0;
-    let darkStrokes = 0;
+    const neutralLums: number[] = [];
+    const samples: Array<{ lum: number; sat: number; chroma: number }> = [];
 
     for (let y = 0; y < height; y += stepY) {
       for (let x = 0; x < width; x += stepX) {
@@ -172,22 +171,36 @@ export async function detectLikelySignatureOrDocument(
         const minC = Math.min(r, g, b);
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
         const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
-        total++;
-
-        // Paper-like background (white, off-white, cream, light gray, or pale blue)
-        if (lum >= 145 && sat < 0.28) {
-          lightNeutral++;
-        } else if (lum < 120 || sat > 0.38) {
-          darkStrokes++;
+        const chroma = maxC - minC;
+        samples.push({ lum, sat, chroma });
+        if (sat < 0.22) {
+          neutralLums.push(lum);
         }
       }
     }
 
-    if (total === 0) return false;
-    const paperRatio = lightNeutral / total;
-    const strokeRatio = darkStrokes / total;
-    // Document/signature: mostly paper (>= 62%) with crisp strokes (0.5% to 35%)
-    return paperRatio >= 0.62 && strokeRatio >= 0.005 && strokeRatio <= 0.35;
+    const total = samples.length;
+    if (total === 0 || neutralLums.length < total * 0.45) return false;
+
+    neutralLums.sort((a, b) => a - b);
+    const bgLum = neutralLums[Math.floor(neutralLums.length * 0.72)];
+    if (bgLum < 85) return false;
+
+    let paperLike = 0;
+    let inkStrokes = 0;
+    for (let i = 0; i < total; i++) {
+      const s = samples[i];
+      if (s.sat < 0.24 && Math.abs(s.lum - bgLum) <= 32) {
+        paperLike++;
+      } else if (s.lum < bgLum - 22 || s.chroma > 18) {
+        inkStrokes++;
+      }
+    }
+
+    const paperRatio = paperLike / total;
+    const strokeRatio = inkStrokes / total;
+    // Document/signature/seal: mostly paper (>= 58%, even in dim lighting) with crisp strokes (0.5% to 38%)
+    return paperRatio >= 0.58 && strokeRatio >= 0.005 && strokeRatio <= 0.38;
   } catch {
     return false;
   }
@@ -386,7 +399,8 @@ function suppressDistantHalos(
   width: number,
   height: number,
   coreThreshold = 150,
-  chromas?: Float32Array
+  chromas?: Float32Array,
+  chromaProtectThreshold = 11
 ): void {
   const n = width * height;
   const nearCore = new Uint8Array(n);
@@ -415,7 +429,7 @@ function suppressDistantHalos(
       alpha[pi] > 0 &&
       alpha[pi] < 110 &&
       nearCore[pi] === 0 &&
-      (!chromas || chromas[pi] < 16)
+      (!chromas || chromas[pi] < chromaProtectThreshold)
     ) {
       alpha[pi] = 0;
     }
@@ -508,8 +522,14 @@ export function extractSignatureMask(
     );
     const globalSig = Math.max(gLumDrop, gPureChroma * 1.35, gColorDist * 0.85);
 
-    const sig = Math.max(0, Math.max(localSig, globalSig * 0.85));
-    const chroma = Math.max(pureChroma, gPureChroma * 0.9);
+    const sig = Math.max(
+      0,
+      Math.max(localSig, gPureChroma > 24 ? globalSig * 0.85 : 0)
+    );
+    const chroma =
+      gPureChroma > 30
+        ? Math.max(pureChroma, gPureChroma * 0.85)
+        : pureChroma;
     signals[pi] = sig;
     chromas[pi] = chroma;
     if (pi % 4 === 0) {
@@ -533,16 +553,16 @@ export function extractSignatureMask(
     }
   }
 
-  // Separate chromatic noise floor for neutral paper vs colored stamps/pens
+  // Separate chromatic noise floor from neutral paper pixels only (0..11) so faint stamp ink never inflates it
   let chromaBgSamples = 0;
-  for (let i = 0; i < 32; i++) chromaBgSamples += chromaHist[i];
+  for (let i = 0; i < 12; i++) chromaBgSamples += chromaHist[i];
   let cCum = 0;
-  let chromaNoiseFloor = 8;
-  const targetChromaBgCount = chromaBgSamples * 0.96;
-  for (let i = 0; i < 32; i++) {
+  let chromaNoiseFloor = 5;
+  const targetChromaBgCount = chromaBgSamples * 0.90;
+  for (let i = 0; i < 12; i++) {
     cCum += chromaHist[i];
-    if (cCum >= targetChromaBgCount) {
-      chromaNoiseFloor = Math.max(5, i + 3);
+    if (cCum >= targetChromaBgCount && chromaBgSamples > 20) {
+      chromaNoiseFloor = Math.min(8, Math.max(4, i + 2));
       break;
     }
   }
@@ -566,12 +586,12 @@ export function extractSignatureMask(
   const minSafeFloor = settings.sensitivity > 88 ? noiseFloor + 2 : noiseFloor + 7;
   const baseLow = Math.max(minSafeFloor, adaptiveBase + sliderShift);
   const chromaLow = Math.max(
-    chromaNoiseFloor + 4,
-    chromaNoiseFloor + 6 + ((50 - settings.sensitivity) / 50) * 7
+    chromaNoiseFloor + 2,
+    chromaNoiseFloor + 4 + ((50 - settings.sensitivity) / 50) * 4
   );
   // Smooth anti-aliasing & gradation ramp so strokes never break or pixelate (distant smudges stripped by suppressDistantHalos)
   const rampWidth = 10 + (settings.edgeSmoothness / 100) * 18;
-  const chromaRampWidth = 8 + (settings.edgeSmoothness / 100) * 14;
+  const chromaRampWidth = 8 + (settings.edgeSmoothness / 100) * 12;
 
   const rawAlpha = new Uint8ClampedArray(n);
 
@@ -606,7 +626,7 @@ export function extractSignatureMask(
           : baseLow;
       const localChromaLow =
         hasKeep && insideKeep && !settings.isolateKeepBox
-          ? Math.max(6, chromaLow * 0.85)
+          ? Math.max(5, chromaLow * 0.85)
           : chromaLow;
 
       const sigNorm = (signals[pi] - localLow) / rampWidth;
@@ -618,7 +638,7 @@ export function extractSignatureMask(
   }
 
   // Eliminate any soft paper shadow smudge floating outside real ink strokes
-  suppressDistantHalos(rawAlpha, width, height, 115, chromas);
+  suppressDistantHalos(rawAlpha, width, height, 115, chromas, chromaLow + 2);
 
   // Connected-component dust & paper-grain speckle removal (preserves colored stamp letters)
   if (settings.noiseCleanup > 2) {
@@ -666,8 +686,8 @@ export function extractSignatureMask(
       }
 
       const area = compIndices.length;
-      const isColoredInk = maxChroma >= 22;
-      const isTinyDust = area < (isColoredInk ? 3 : tinyDotArea);
+      const isColoredInk = maxChroma >= 12;
+      const isTinyDust = area < (isColoredInk ? 2 : tinyDotArea);
       const isMediumSpeck =
         !isColoredInk && area < minDustArea && maxSig < baseLow + 44;
       const isWeakPaperPatch =
