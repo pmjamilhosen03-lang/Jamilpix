@@ -433,6 +433,31 @@ export function extractSignatureMask(
   const { bgR, bgG, bgB } = estimateLocalPaperSurface(data, width, height);
 
   const n = width * height;
+
+  // Compute global paper color (median of upper-luminance local background estimates)
+  // so solid filled areas inside large rubber stamps/seals are never mistaken for paper.
+  const bgSamplesList: Array<{ lum: number; r: number; g: number; b: number }> = [];
+  const sampleStep = Math.max(1, Math.floor(n / 1200));
+  for (let pi = 0; pi < n; pi += sampleStep) {
+    const br = bgR[pi];
+    const bg = bgG[pi];
+    const bb = bgB[pi];
+    bgSamplesList.push({
+      lum: 0.299 * br + 0.587 * bg + 0.114 * bb,
+      r: br,
+      g: bg,
+      b: bb,
+    });
+  }
+  bgSamplesList.sort((a, b) => a.lum - b.lum);
+  const paperRef =
+    bgSamplesList[Math.floor(bgSamplesList.length * 0.78)] || {
+      r: 255,
+      g: 255,
+      b: 255,
+      lum: 255,
+    };
+
   const signals = new Float32Array(n);
   const hist = new Uint32Array(256);
 
@@ -454,12 +479,16 @@ export function extractSignatureMask(
     const bgLum = 0.299 * br + 0.587 * bg + 0.114 * bb;
 
     const lumDrop = bgLum - pxLum;
-    const dr = r - br;
-    const dg = g - bg;
-    const db = b - bb;
-    const colorDist = Math.sqrt(dr * dr + dg * dg + db * db);
+    const colorDist = Math.sqrt((r - br) ** 2 + (g - bg) ** 2 + (b - bb) ** 2);
+    const localSig = Math.max(lumDrop, colorDist * 0.92);
 
-    const sig = Math.max(0, Math.max(lumDrop, colorDist * 0.72));
+    const gLumDrop = paperRef.lum - pxLum;
+    const gColorDist = Math.sqrt(
+      (r - paperRef.r) ** 2 + (g - paperRef.g) ** 2 + (b - paperRef.b) ** 2
+    );
+    const globalSig = Math.max(gLumDrop, gColorDist * 0.92);
+
+    const sig = Math.max(0, Math.max(localSig, globalSig * 0.85));
     signals[pi] = sig;
     if (pi % 4 === 0) {
       const bin = Math.min(255, Math.floor(sig));
@@ -626,15 +655,7 @@ export function extractSignatureMask(
     let g = data[idx + 1];
     let b = data[idx + 2];
 
-    // Gentle paper halo decontamination ONLY on the 1-2px anti-aliased edge
-    if (alpha < 220) {
-      const aNorm = Math.max(0.45, alpha / 255);
-      r = clampByte((r - (1 - aNorm) * bgR[pi]) / aNorm);
-      g = clampByte((g - (1 - aNorm) * bgG[pi]) / aNorm);
-      b = clampByte((b - (1 - aNorm) * bgB[pi]) / aNorm);
-    }
-
-    // Optional contrast boost (disabled by default)
+    // Optional contrast boost (disabled by default so original ink & seal colors stay 100% identical)
     if (settings.enhanceContrast) {
       r = clampByte((r - 128) * contrastFactor + 128 - settings.contrastAmount * 0.25);
       g = clampByte((g - 128) * contrastFactor + 128 - settings.contrastAmount * 0.25);
