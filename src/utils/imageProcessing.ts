@@ -467,6 +467,7 @@ export function extractSignatureMask(
   const signals = new Float32Array(n);
   const chromas = new Float32Array(n);
   const hist = new Uint32Array(256);
+  const chromaHist = new Uint32Array(128);
 
   for (let pi = 0; pi < n; pi++) {
     const idx = pi * 4;
@@ -508,11 +509,12 @@ export function extractSignatureMask(
     const globalSig = Math.max(gLumDrop, gPureChroma * 1.35, gColorDist * 0.85);
 
     const sig = Math.max(0, Math.max(localSig, globalSig * 0.85));
+    const chroma = Math.max(pureChroma, gPureChroma * 0.9);
     signals[pi] = sig;
-    chromas[pi] = Math.max(pureChroma, gPureChroma);
+    chromas[pi] = chroma;
     if (pi % 4 === 0) {
-      const bin = Math.min(255, Math.floor(sig));
-      hist[bin]++;
+      hist[Math.min(255, Math.floor(sig))]++;
+      chromaHist[Math.min(127, Math.floor(chroma))]++;
     }
   }
 
@@ -527,6 +529,20 @@ export function extractSignatureMask(
     cum += hist[i];
     if (cum >= targetBgCount) {
       noiseFloor = Math.max(14, i + 4);
+      break;
+    }
+  }
+
+  // Separate chromatic noise floor for neutral paper vs colored stamps/pens
+  let chromaBgSamples = 0;
+  for (let i = 0; i < 32; i++) chromaBgSamples += chromaHist[i];
+  let cCum = 0;
+  let chromaNoiseFloor = 8;
+  const targetChromaBgCount = chromaBgSamples * 0.96;
+  for (let i = 0; i < 32; i++) {
+    cCum += chromaHist[i];
+    if (cCum >= targetChromaBgCount) {
+      chromaNoiseFloor = Math.max(5, i + 3);
       break;
     }
   }
@@ -548,8 +564,13 @@ export function extractSignatureMask(
   const sliderShift = ((50 - settings.sensitivity) / 50) * 28;
   const adaptiveBase = Math.max(noiseFloor + 18, inkPeak * 0.28);
   const baseLow = Math.max(12, adaptiveBase + sliderShift);
+  const chromaLow = Math.max(
+    10,
+    chromaNoiseFloor + 5 + ((50 - settings.sensitivity) / 50) * 9
+  );
   // Crisp anti-aliasing ramp (4 to 14 units, never a wide gray fog)
   const rampWidth = 4 + (settings.edgeSmoothness / 100) * 14;
+  const chromaRampWidth = 4 + (settings.edgeSmoothness / 100) * 8;
 
   const rawAlpha = new Uint8ClampedArray(n);
 
@@ -582,8 +603,14 @@ export function extractSignatureMask(
         hasKeep && insideKeep && !settings.isolateKeepBox
           ? Math.max(8, baseLow * 0.85)
           : baseLow;
+      const localChromaLow =
+        hasKeep && insideKeep && !settings.isolateKeepBox
+          ? Math.max(6, chromaLow * 0.85)
+          : chromaLow;
 
-      const norm = (signals[pi] - localLow) / rampWidth;
+      const sigNorm = (signals[pi] - localLow) / rampWidth;
+      const chromaNorm = (chromas[pi] - localChromaLow) / chromaRampWidth;
+      const norm = Math.max(sigNorm, chromaNorm);
       const a = norm <= 0 ? 0 : norm >= 1 ? 255 : Math.round(norm * 255);
       rawAlpha[pi] = Math.min(srcAlpha, a);
     }
