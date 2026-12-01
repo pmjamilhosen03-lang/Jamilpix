@@ -1395,11 +1395,17 @@ export async function renderExportCanvas(params: {
 
 export async function exportCanvasToBlob(
   canvas: HTMLCanvasElement,
-  format: 'png' | 'jpg',
+  format: 'png' | 'jpg' | 'webp',
   jpgQuality: number
 ): Promise<Blob> {
-  const mime = format === 'png' ? 'image/png' : 'image/jpeg';
-  const quality = format === 'jpg' ? Math.min(1, Math.max(0.1, jpgQuality / 100)) : undefined;
+  const mime =
+    format === 'png'
+      ? 'image/png'
+      : format === 'webp'
+      ? 'image/webp'
+      : 'image/jpeg';
+  const quality =
+    format === 'png' ? undefined : Math.min(1, Math.max(0.1, jpgQuality / 100));
 
   return new Promise((resolve, reject) => {
     canvas.toBlob(

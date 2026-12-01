@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertTriangle,
   Download,
+  FolderDown,
   ImagePlus,
   Lock,
   Pipette,
@@ -15,24 +16,57 @@ import type {
   AutoGraphicSettings,
   BackgroundOption,
   BackgroundSettings,
+  EditorLayer,
   ExportSettings,
   FitMode,
   InkColorMode,
   KeepRect,
   Language,
+  LayerAdjustments,
+  LayerFilters,
   RemovalMode,
   ResizeSettings,
   SignatureSettings,
   SizeUnit,
 } from '../types/editor';
 import { formatBytes, pxToUnit, unitToPx } from '../utils/imageProcessing';
+import { AdjustmentsPanel } from './AdjustmentsPanel';
+import { LayerPanel } from './LayerPanel';
 
-export type InspectorTab = 'remove' | 'background' | 'resize' | 'export';
+export type InspectorTab = 'layers' | 'remove' | 'adjust' | 'size' | 'export';
 
 interface InspectorPanelsProps {
   lang: Language;
   activeTab: InspectorTab;
   onChangeTab: (tab: InspectorTab) => void;
+  // Layers
+  layers: EditorLayer[];
+  activeLayerId: string;
+  compositeImageData: ImageData | null;
+  onSelectLayer: (id: string) => void;
+  onToggleVisibility: (id: string) => void;
+  onToggleLock: (id: string) => void;
+  onUpdateLayer: (
+    id: string,
+    patch: Partial<EditorLayer>,
+    commitHistory?: boolean
+  ) => void;
+  onAddEmptyLayer: () => void;
+  onAddImageLayer: (file: File) => void;
+  onAddTextLayer: () => void;
+  onDuplicateLayer: (id: string) => void;
+  onMoveLayerOrder: (id: string, dir: 'up' | 'down') => void;
+  onMergeDown: (id: string) => void;
+  onFlattenAll: () => void;
+  onDeleteLayer: (id: string) => void;
+  // Adjustments
+  onUpdateAdjustments: (
+    adj: LayerAdjustments,
+    flt: LayerFilters,
+    commitHistory?: boolean
+  ) => void;
+  onBakeAdjustments: () => void;
+  // Remove BG
   removalMode: RemovalMode;
   onChangeRemovalMode: (mode: RemovalMode) => void;
   signatureSettings: SignatureSettings;
@@ -45,6 +79,7 @@ interface InspectorPanelsProps {
   onRequestCloudAI: () => void;
   isProcessingAI: boolean;
   aiError: string | null;
+  // Backdrop & Size
   background: BackgroundSettings;
   onChangeBackground: (b: BackgroundSettings) => void;
   onResetPosition: () => void;
@@ -52,12 +87,14 @@ interface InspectorPanelsProps {
   onChangeResize: (r: ResizeSettings) => void;
   baseWidthPx: number;
   baseHeightPx: number;
+  // Export & Project Save
   exportSettings: ExportSettings;
   onChangeExportSettings: (e: ExportSettings) => void;
   imageHasTransparency: boolean;
   estimatedSizeBytes: number | null;
   isExporting: boolean;
   onDownload: () => void;
+  onSaveProjectFile: () => void;
 }
 
 const DPI_PRESETS = [72, 96, 150, 300, 600];
@@ -67,6 +104,23 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
   lang,
   activeTab,
   onChangeTab,
+  layers,
+  activeLayerId,
+  compositeImageData,
+  onSelectLayer,
+  onToggleVisibility,
+  onToggleLock,
+  onUpdateLayer,
+  onAddEmptyLayer,
+  onAddImageLayer,
+  onAddTextLayer,
+  onDuplicateLayer,
+  onMoveLayerOrder,
+  onMergeDown,
+  onFlattenAll,
+  onDeleteLayer,
+  onUpdateAdjustments,
+  onBakeAdjustments,
   removalMode,
   onChangeRemovalMode,
   signatureSettings,
@@ -92,8 +146,10 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
   estimatedSizeBytes,
   isExporting,
   onDownload,
+  onSaveProjectFile,
 }) => {
   const aspectRatio = baseWidthPx / Math.max(1, baseHeightPx);
+  const activeLayer = layers.find((l) => l.id === activeLayerId) || layers[0];
 
   const handleUnitChange = (newUnit: SizeUnit) => {
     const curPxW = unitToPx(resize.widthValue, resize.unit, resize.dpi);
@@ -164,17 +220,18 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
     : baseHeightPx;
 
   return (
-    <aside className="flex w-full flex-col border-t border-slate-200 bg-white lg:w-[360px] lg:shrink-0 lg:border-t-0 lg:border-l">
-      {/* Tab Navigation */}
+    <aside className="flex w-full flex-col border-t border-slate-200 bg-white lg:w-[376px] lg:shrink-0 lg:border-t-0 lg:border-l">
+      {/* 5-Tab Photoshop Inspector Navigation */}
       <div
         role="tablist"
-        className="grid grid-cols-4 border-b border-slate-200 bg-slate-50 p-1"
+        className="grid grid-cols-5 border-b border-slate-200 bg-slate-50 p-1 gap-0.5"
       >
         {(
           [
+            ['layers', t(lang, 'tabLayers')],
             ['remove', t(lang, 'tabRemove')],
-            ['background', t(lang, 'tabBackground')],
-            ['resize', t(lang, 'tabResize')],
+            ['adjust', t(lang, 'tabAdjust')],
+            ['size', t(lang, 'tabResize')],
             ['export', t(lang, 'tabExport')],
           ] as Array<[InspectorTab, string]>
         ).map(([tabKey, label]) => (
@@ -184,7 +241,7 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
             role="tab"
             aria-selected={activeTab === tabKey}
             onClick={() => onChangeTab(tabKey)}
-            className={`min-h-[40px] rounded-lg px-2 py-2 text-xs font-semibold transition-colors whitespace-nowrap truncate cursor-pointer ${
+            className={`min-h-[40px] rounded-lg px-1.5 py-2 text-[11px] font-semibold transition-colors whitespace-nowrap truncate cursor-pointer ${
               activeTab === tabKey
                 ? 'bg-white text-blue-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -196,11 +253,31 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
       </div>
 
       {/* Scrollable Tab Body */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
-        {/* TAB 1: REMOVAL */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        {/* TAB 1: LAYERS */}
+        {activeTab === 'layers' && (
+          <LayerPanel
+            lang={lang}
+            layers={layers}
+            activeLayerId={activeLayerId}
+            onSelectLayer={onSelectLayer}
+            onToggleVisibility={onToggleVisibility}
+            onToggleLock={onToggleLock}
+            onUpdateLayer={onUpdateLayer}
+            onAddEmptyLayer={onAddEmptyLayer}
+            onAddImageLayer={onAddImageLayer}
+            onAddTextLayer={onAddTextLayer}
+            onDuplicateLayer={onDuplicateLayer}
+            onMoveLayerOrder={onMoveLayerOrder}
+            onMergeDown={onMergeDown}
+            onFlattenAll={onFlattenAll}
+            onDeleteLayer={onDeleteLayer}
+          />
+        )}
+
+        {/* TAB 2: REMOVE BACKGROUND */}
         {activeTab === 'remove' && (
           <div className="space-y-5">
-            {/* Engine Mode Selector */}
             <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
               {(
                 [
@@ -233,7 +310,6 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
                   · {t(lang, 'signatureHint')}
                 </div>
 
-                {/* Sliders */}
                 <div className="space-y-3.5">
                   <label className="block">
                     <div className="flex justify-between text-xs font-medium text-slate-700">
@@ -328,7 +404,6 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
                   </div>
                 )}
 
-                {/* Optional Ink & Contrast Adjustment (OFF by default) */}
                 <div className="border-t border-slate-200 pt-4 space-y-3">
                   <div>
                     <h3 className="text-xs font-bold text-slate-900">
@@ -577,229 +652,233 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
           </div>
         )}
 
-        {/* TAB 2: BACKGROUND */}
-        {activeTab === 'background' && (
-          <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  ['transparent', t(lang, 'bgTransparent')],
-                  ['white', t(lang, 'bgWhite')],
-                  ['black', t(lang, 'bgBlack')],
-                  ['custom-color', t(lang, 'bgCustomColor')],
-                ] as Array<[BackgroundOption, string]>
-              ).map(([opt, label]) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() =>
-                    onChangeBackground({ ...background, option: opt })
-                  }
-                  className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold text-left transition-colors cursor-pointer ${
-                    background.option === opt
-                      ? 'border-blue-700 bg-blue-50 text-blue-800'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+        {/* TAB 3: ADJUSTMENTS & FILTERS */}
+        {activeTab === 'adjust' && (
+          <AdjustmentsPanel
+            lang={lang}
+            activeLayer={activeLayer}
+            compositeImageData={compositeImageData}
+            onUpdateAdjustments={onUpdateAdjustments}
+            onBakeAdjustments={onBakeAdjustments}
+          />
+        )}
 
-            {background.option === 'custom-color' && (
-              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="flex items-center gap-3">
-                  <input
-                    type="color"
-                    value={background.customColor}
-                    onChange={(e) =>
-                      onChangeBackground({
-                        ...background,
-                        customColor: e.target.value,
-                      })
+        {/* TAB 4: BACKDROP & RESIZE CONVERTER */}
+        {activeTab === 'size' && (
+          <div className="space-y-5">
+            {/* Backdrop Section */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-bold text-slate-900">
+                {t(lang, 'tabBackground')}
+              </h3>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    ['transparent', t(lang, 'bgTransparent')],
+                    ['white', t(lang, 'bgWhite')],
+                    ['black', t(lang, 'bgBlack')],
+                    ['custom-color', t(lang, 'bgCustomColor')],
+                  ] as Array<[BackgroundOption, string]>
+                ).map(([opt, label]) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() =>
+                      onChangeBackground({ ...background, option: opt })
                     }
-                    className="h-10 w-14 rounded border border-slate-300 cursor-pointer"
-                  />
-                  <input
-                    type="text"
-                    value={background.customColor}
-                    onChange={(e) =>
-                      onChangeBackground({
-                        ...background,
-                        customColor: e.target.value,
-                      })
-                    }
-                    className="font-mono-nums w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {COLOR_SWATCHES.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      aria-label={hex}
-                      onClick={() =>
+                    className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold text-left transition-colors cursor-pointer ${
+                      background.option === opt
+                        ? 'border-blue-700 bg-blue-50 text-blue-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {background.option === 'custom-color' && (
+                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="color"
+                      value={background.customColor}
+                      onChange={(e) =>
                         onChangeBackground({
                           ...background,
-                          customColor: hex,
+                          customColor: e.target.value,
                         })
                       }
-                      className="h-7 w-7 rounded-md border border-slate-300 cursor-pointer"
-                      style={{ backgroundColor: hex }}
+                      className="h-9 w-12 rounded border border-slate-300 cursor-pointer"
                     />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Custom Background Image */}
-            <div className="border-t border-slate-200 pt-4 space-y-3">
-              <label className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
-                <ImagePlus className="h-4 w-4" />
-                <span>{t(lang, 'uploadBgImageBtn')}</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/jpg,image/png,image/webp"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      if (typeof reader.result === 'string') {
+                    <input
+                      type="text"
+                      value={background.customColor}
+                      onChange={(e) =>
                         onChangeBackground({
                           ...background,
-                          option: 'custom-image',
-                          customImageUrl: reader.result,
-                        });
+                          customColor: e.target.value,
+                        })
                       }
-                    };
-                    reader.readAsDataURL(file);
-                    e.target.value = '';
-                  }}
+                      className="font-mono-nums w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {COLOR_SWATCHES.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        aria-label={hex}
+                        onClick={() =>
+                          onChangeBackground({
+                            ...background,
+                            customColor: hex,
+                          })
+                        }
+                        className="h-6 w-6 rounded-md border border-slate-300 cursor-pointer"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <label className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  <span>{t(lang, 'uploadBgImageBtn')}</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/jpg,image/png,image/webp"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        if (typeof reader.result === 'string') {
+                          onChangeBackground({
+                            ...background,
+                            option: 'custom-image',
+                            customImageUrl: reader.result,
+                          });
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
+                {background.customImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeBackground({
+                        ...background,
+                        option: 'transparent',
+                        customImageUrl: null,
+                      })
+                    }
+                    className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onResetPosition}
+                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{t(lang, 'resetPositionBtn')}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Resize Converter Section */}
+            <div className="space-y-4 border-t border-slate-200 pt-4">
+              <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 cursor-pointer">
+                <span className="text-xs font-bold text-slate-900">
+                  {t(lang, 'enableCustomSize')}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={resize.enabled}
+                  onChange={(e) =>
+                    onChangeResize({
+                      ...resize,
+                      enabled: e.target.checked,
+                      widthValue:
+                        resize.widthValue ||
+                        pxToUnit(baseWidthPx, resize.unit, resize.dpi),
+                      heightValue:
+                        resize.heightValue ||
+                        pxToUnit(baseHeightPx, resize.unit, resize.dpi),
+                    })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-700"
                 />
               </label>
 
-              {background.customImageUrl && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeBackground({
-                      ...background,
-                      option: 'transparent',
-                      customImageUrl: null,
-                    })
-                  }
-                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{t(lang, 'removeBgImageBtn')}</span>
-                </button>
-              )}
-            </div>
-
-            <div className="border-t border-slate-200 pt-4 space-y-2">
-              <p className="text-xs text-slate-500">
-                {t(lang, 'subjectPositionHint')}
-              </p>
-              <button
-                type="button"
-                onClick={onResetPosition}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>{t(lang, 'resetPositionBtn')}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: RESIZE CONVERTER */}
-        {activeTab === 'resize' && (
-          <div className="space-y-4">
-            <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 cursor-pointer">
-              <span className="text-xs font-bold text-slate-900">
-                {t(lang, 'enableCustomSize')}
-              </span>
-              <input
-                type="checkbox"
-                checked={resize.enabled}
-                onChange={(e) =>
-                  onChangeResize({
-                    ...resize,
-                    enabled: e.target.checked,
-                    widthValue:
-                      resize.widthValue ||
-                      pxToUnit(baseWidthPx, resize.unit, resize.dpi),
-                    heightValue:
-                      resize.heightValue ||
-                      pxToUnit(baseHeightPx, resize.unit, resize.dpi),
-                  })
-                }
-                className="h-4 w-4 rounded border-slate-300 text-blue-700"
-              />
-            </label>
-
-            {/* Presets */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {t(lang, 'presetLabel')}
-              </label>
-              <select
-                value=""
-                onChange={(e) => {
-                  const preset = SIZE_PRESETS.find((p) => p.id === e.target.value);
-                  if (!preset) return;
-                  onChangeResize({
-                    ...resize,
-                    enabled: true,
-                    unit: preset.unit,
-                    dpi: preset.dpi,
-                    widthValue: preset.width,
-                    heightValue: preset.height,
-                    lockAspectRatio: false,
-                  });
-                }}
-                className="mt-1.5 w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
-              >
-                <option value="">{t(lang, 'selectPresetPlaceholder')}</option>
-                {SIZE_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {lang === 'bn' ? p.labelBn : p.labelEn}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Unit & DPI */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <span className="block text-xs font-semibold text-slate-700">
-                  {t(lang, 'unitLabel')}
-                </span>
-                <div className="mt-1.5 grid grid-cols-3 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-                  {(['px', 'cm', 'mm'] as SizeUnit[]).map((u) => (
-                    <button
-                      key={u}
-                      type="button"
-                      onClick={() => handleUnitChange(u)}
-                      className={`min-h-[36px] rounded-md text-xs font-semibold uppercase cursor-pointer ${
-                        resize.unit === u
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      {u}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  {t(lang, 'dpiLabel')}
+                  {t(lang, 'presetLabel')}
                 </label>
-                <div className="mt-1.5 flex gap-1">
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const preset = SIZE_PRESETS.find((p) => p.id === e.target.value);
+                    if (!preset) return;
+                    onChangeResize({
+                      ...resize,
+                      enabled: true,
+                      unit: preset.unit,
+                      dpi: preset.dpi,
+                      widthValue: preset.width,
+                      heightValue: preset.height,
+                      lockAspectRatio: false,
+                    });
+                  }}
+                  className="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
+                >
+                  <option value="">{t(lang, 'selectPresetPlaceholder')}</option>
+                  {SIZE_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {lang === 'bn' ? p.labelBn : p.labelEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="block text-xs font-semibold text-slate-700">
+                    {t(lang, 'unitLabel')}
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-3 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                    {(['px', 'cm', 'mm'] as SizeUnit[]).map((u) => (
+                      <button
+                        key={u}
+                        type="button"
+                        onClick={() => handleUnitChange(u)}
+                        className={`min-h-[34px] rounded-md text-xs font-semibold uppercase cursor-pointer ${
+                          resize.unit === u
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {u}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    {t(lang, 'dpiLabel')}
+                  </label>
                   <select
                     value={DPI_PRESETS.includes(resize.dpi) ? resize.dpi : 'custom'}
                     onChange={(e) => {
@@ -807,7 +886,7 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
                         handleDpiChange(Number(e.target.value));
                       }
                     }}
-                    className="w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2 text-xs font-mono-nums"
+                    className="mt-1.5 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2 text-xs font-mono-nums"
                   >
                     {DPI_PRESETS.map((d) => (
                       <option key={d} value={d}>
@@ -817,140 +896,125 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
                   </select>
                 </div>
               </div>
-            </div>
 
-            {/* Width & Height + Aspect Ratio Lock */}
-            <div className="grid grid-cols-11 items-end gap-2">
-              <label className="col-span-5 block">
-                <span className="text-xs font-semibold text-slate-700">
-                  {t(lang, 'widthLabel')} ({resize.unit})
-                </span>
-                <input
-                  type="number"
-                  step={resize.unit === 'px' ? 1 : 0.1}
-                  min={resize.unit === 'px' ? 1 : 0.1}
-                  value={resize.widthValue || ''}
-                  onChange={(e) => handleWidthInput(e.target.value)}
-                  onFocus={() => {
-                    if (!resize.enabled)
-                      onChangeResize({ ...resize, enabled: true });
-                  }}
-                  className="mt-1 w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-nums text-sm text-slate-900"
-                />
-              </label>
+              <div className="grid grid-cols-11 items-end gap-2">
+                <label className="col-span-5 block">
+                  <span className="text-xs font-semibold text-slate-700">
+                    {t(lang, 'widthLabel')} ({resize.unit})
+                  </span>
+                  <input
+                    type="number"
+                    step={resize.unit === 'px' ? 1 : 0.1}
+                    min={resize.unit === 'px' ? 1 : 0.1}
+                    value={resize.widthValue || ''}
+                    onChange={(e) => handleWidthInput(e.target.value)}
+                    onFocus={() => {
+                      if (!resize.enabled)
+                        onChangeResize({ ...resize, enabled: true });
+                    }}
+                    className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-nums text-sm text-slate-900"
+                  />
+                </label>
 
-              <div className="col-span-1 flex justify-center pb-1">
-                <button
-                  type="button"
-                  title={t(lang, 'lockRatioLabel')}
-                  aria-label={t(lang, 'lockRatioLabel')}
-                  onClick={() =>
+                <div className="col-span-1 flex justify-center pb-1">
+                  <button
+                    type="button"
+                    title={t(lang, 'lockRatioLabel')}
+                    aria-label={t(lang, 'lockRatioLabel')}
+                    onClick={() =>
+                      onChangeResize({
+                        ...resize,
+                        lockAspectRatio: !resize.lockAspectRatio,
+                      })
+                    }
+                    className={`flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer ${
+                      resize.lockAspectRatio
+                        ? 'border-blue-600 bg-blue-50 text-blue-700'
+                        : 'border-slate-300 bg-white text-slate-500'
+                    }`}
+                  >
+                    {resize.lockAspectRatio ? (
+                      <Lock className="h-4 w-4" />
+                    ) : (
+                      <Unlock className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+
+                <label className="col-span-5 block">
+                  <span className="text-xs font-semibold text-slate-700">
+                    {t(lang, 'heightLabel')} ({resize.unit})
+                  </span>
+                  <input
+                    type="number"
+                    step={resize.unit === 'px' ? 1 : 0.1}
+                    min={resize.unit === 'px' ? 1 : 0.1}
+                    value={resize.heightValue || ''}
+                    onChange={(e) => handleHeightInput(e.target.value)}
+                    onFocus={() => {
+                      if (!resize.enabled)
+                        onChangeResize({ ...resize, enabled: true });
+                    }}
+                    className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-nums text-sm text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  {t(lang, 'fitModeLabel')}
+                </label>
+                <select
+                  value={resize.fitMode}
+                  onChange={(e) =>
                     onChangeResize({
                       ...resize,
-                      lockAspectRatio: !resize.lockAspectRatio,
+                      enabled: true,
+                      fitMode: e.target.value as FitMode,
                     })
                   }
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer ${
-                    resize.lockAspectRatio
-                      ? 'border-blue-600 bg-blue-50 text-blue-700'
-                      : 'border-slate-300 bg-white text-slate-500'
-                  }`}
+                  className="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
                 >
-                  {resize.lockAspectRatio ? (
-                    <Lock className="h-4 w-4" />
-                  ) : (
-                    <Unlock className="h-4 w-4" />
-                  )}
-                </button>
+                  <option value="contain">{t(lang, 'fitContain')}</option>
+                  <option value="cover">{t(lang, 'fitCover')}</option>
+                  <option value="pad">{t(lang, 'fitPad')}</option>
+                  <option value="crop">{t(lang, 'fitCrop')}</option>
+                  <option value="resize-no-stretch">
+                    {t(lang, 'fitResizeNoStretch')}
+                  </option>
+                </select>
               </div>
 
-              <label className="col-span-5 block">
-                <span className="text-xs font-semibold text-slate-700">
-                  {t(lang, 'heightLabel')} ({resize.unit})
-                </span>
-                <input
-                  type="number"
-                  step={resize.unit === 'px' ? 1 : 0.1}
-                  min={resize.unit === 'px' ? 1 : 0.1}
-                  value={resize.heightValue || ''}
-                  onChange={(e) => handleHeightInput(e.target.value)}
-                  onFocus={() => {
-                    if (!resize.enabled)
-                      onChangeResize({ ...resize, enabled: true });
-                  }}
-                  className="mt-1 w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-nums text-sm text-slate-900"
-                />
-              </label>
-            </div>
-
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={resize.lockAspectRatio}
-                onChange={(e) =>
-                  onChangeResize({ ...resize, lockAspectRatio: e.target.checked })
-                }
-                className="h-4 w-4 rounded border-slate-300 text-blue-700"
-              />
-              <span>{t(lang, 'lockRatioLabel')}</span>
-            </label>
-
-            {/* Fit Mode */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {t(lang, 'fitModeLabel')}
-              </label>
-              <select
-                value={resize.fitMode}
-                onChange={(e) =>
-                  onChangeResize({
-                    ...resize,
-                    enabled: true,
-                    fitMode: e.target.value as FitMode,
-                  })
-                }
-                className="mt-1.5 w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800"
-              >
-                <option value="contain">{t(lang, 'fitContain')}</option>
-                <option value="cover">{t(lang, 'fitCover')}</option>
-                <option value="pad">{t(lang, 'fitPad')}</option>
-                <option value="crop">{t(lang, 'fitCrop')}</option>
-                <option value="resize-no-stretch">
-                  {t(lang, 'fitResizeNoStretch')}
-                </option>
-              </select>
-            </div>
-
-            {/* Output Summary */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-600">{t(lang, 'finalDimLabel')}</span>
-                <span className="font-mono-nums font-semibold text-slate-900">
-                  {finalOutW} × {finalOutH} px
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-500">
-                <span>Physical ({resize.dpi} DPI)</span>
-                <span className="font-mono-nums">
-                  {pxToUnit(finalOutW, 'cm', resize.dpi)} ×{' '}
-                  {pxToUnit(finalOutH, 'cm', resize.dpi)} cm
-                </span>
-              </div>
-              {estimatedSizeBytes !== null && (
-                <div className="flex justify-between pt-1 border-t border-slate-200">
-                  <span className="text-slate-600">
-                    {t(lang, 'estimatedSizeLabel')}
-                  </span>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-slate-600">{t(lang, 'finalDimLabel')}</span>
                   <span className="font-mono-nums font-semibold text-slate-900">
-                    ~{formatBytes(estimatedSizeBytes)}
+                    {finalOutW} × {finalOutH} px
                   </span>
                 </div>
-              )}
+                <div className="flex justify-between text-slate-500">
+                  <span>Physical ({resize.dpi} DPI)</span>
+                  <span className="font-mono-nums">
+                    {pxToUnit(finalOutW, 'cm', resize.dpi)} ×{' '}
+                    {pxToUnit(finalOutH, 'cm', resize.dpi)} cm
+                  </span>
+                </div>
+                {estimatedSizeBytes !== null && (
+                  <div className="flex justify-between pt-1 border-t border-slate-200">
+                    <span className="text-slate-600">
+                      {t(lang, 'estimatedSizeLabel')}
+                    </span>
+                    <span className="font-mono-nums font-semibold text-slate-900">
+                      ~{formatBytes(estimatedSizeBytes)}
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
 
-        {/* TAB 4: EXPORT & DOWNLOAD */}
+        {/* TAB 5: EXPORT & PROJECT SAVE */}
         {activeTab === 'export' && (
           <div className="space-y-4">
             <div>
@@ -980,6 +1044,25 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
                 <button
                   type="button"
                   onClick={() =>
+                    onChangeExportSettings({ ...exportSettings, format: 'webp' })
+                  }
+                  className={`w-full rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                    exportSettings.format === 'webp'
+                      ? 'border-blue-700 bg-blue-50'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <p className="text-sm font-bold text-slate-900">
+                    {t(lang, 'webpTitle')}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    {t(lang, 'webpDesc')}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
                     onChangeExportSettings({ ...exportSettings, format: 'jpg' })
                   }
                   className={`w-full rounded-xl border p-3 text-left transition-colors cursor-pointer ${
@@ -998,7 +1081,6 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
               </div>
             </div>
 
-            {/* Mandatory JPG transparency notice */}
             {exportSettings.format === 'jpg' &&
               background.option === 'transparent' &&
               imageHasTransparency && (
@@ -1018,42 +1100,44 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
                 </div>
               )}
 
-            {exportSettings.format === 'jpg' && (
+            {(exportSettings.format === 'jpg' ||
+              exportSettings.format === 'webp') && (
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                {background.option === 'transparent' && (
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-700">
-                      {t(lang, 'jpgBgColorLabel')}
-                    </span>
-                    <div className="mt-1.5 flex items-center gap-2.5">
-                      <input
-                        type="color"
-                        value={exportSettings.jpgBackgroundColor}
-                        onChange={(e) =>
-                          onChangeExportSettings({
-                            ...exportSettings,
-                            jpgBackgroundColor: e.target.value,
-                          })
-                        }
-                        className="h-9 w-12 rounded border border-slate-300 cursor-pointer"
-                      />
-                      {['#ffffff', '#f8fafc', '#000000'].map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() =>
+                {exportSettings.format === 'jpg' &&
+                  background.option === 'transparent' && (
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-700">
+                        {t(lang, 'jpgBgColorLabel')}
+                      </span>
+                      <div className="mt-1.5 flex items-center gap-2.5">
+                        <input
+                          type="color"
+                          value={exportSettings.jpgBackgroundColor}
+                          onChange={(e) =>
                             onChangeExportSettings({
                               ...exportSettings,
-                              jpgBackgroundColor: c,
+                              jpgBackgroundColor: e.target.value,
                             })
                           }
-                          className="h-7 w-7 rounded border border-slate-300 cursor-pointer"
-                          style={{ backgroundColor: c }}
+                          className="h-9 w-12 rounded border border-slate-300 cursor-pointer"
                         />
-                      ))}
+                        {['#ffffff', '#f8fafc', '#000000'].map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() =>
+                              onChangeExportSettings({
+                                ...exportSettings,
+                                jpgBackgroundColor: c,
+                              })
+                            }
+                            className="h-7 w-7 rounded border border-slate-300 cursor-pointer"
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 <label className="block">
                   <div className="flex justify-between text-xs font-semibold text-slate-700">
@@ -1079,7 +1163,6 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
               </div>
             )}
 
-            {/* Output Dimensions & Estimated Size */}
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1 text-xs">
               <div className="flex justify-between">
                 <span className="text-slate-600">{t(lang, 'finalDimLabel')}</span>
@@ -1099,7 +1182,6 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
               )}
             </div>
 
-            {/* Auto-trim transparent margins */}
             <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs font-medium text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -1115,7 +1197,6 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
               <span>{t(lang, 'autoTrimLabel')}</span>
             </label>
 
-            {/* Filename */}
             <label className="block">
               <span className="text-xs font-semibold text-slate-700">
                 {t(lang, 'fileNameLabel')}
@@ -1138,7 +1219,6 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
               </div>
             </label>
 
-            {/* Primary Download CTA */}
             <button
               type="button"
               disabled={isExporting}
@@ -1152,6 +1232,20 @@ export const InspectorPanels: React.FC<InspectorPanelsProps> = ({
                   : t(lang, 'downloadNowBtn')}
               </span>
             </button>
+
+            <div className="border-t border-slate-200 pt-3 space-y-2">
+              <button
+                type="button"
+                onClick={onSaveProjectFile}
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+              >
+                <FolderDown className="h-4 w-4" />
+                <span>{t(lang, 'saveProjectBtn')}</span>
+              </button>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                {t(lang, 'saveProjectHint')}
+              </p>
+            </div>
           </div>
         )}
       </div>

@@ -18,6 +18,7 @@ import {
   loadImageFromBlob,
   loadImageFromUrl,
 } from './utils/imageProcessing';
+import { createBlankCanvasInfo } from './utils/photoshopEngine';
 import {
   clearIndexedDbProjects,
   getPersistenceOptIn,
@@ -86,6 +87,62 @@ export default function App() {
     [lang]
   );
 
+  const handleOpenProjectFile = useCallback(
+    async (file: File) => {
+      setErrorMsg(null);
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as {
+          app?: string;
+          name?: string;
+          width?: number;
+          height?: number;
+          layers?: unknown[];
+        };
+        if (
+          parsed.app !== 'Jamilpix' ||
+          !Array.isArray(parsed.layers) ||
+          !parsed.width ||
+          !parsed.height
+        ) {
+          setErrorMsg(t(lang, 'errInvalidProject'));
+          return;
+        }
+        setInitialMode('auto-graphic');
+        setActiveImage({
+          id: `proj-${Date.now()}`,
+          name: parsed.name || file.name.replace(/\.jamilpix$/i, ''),
+          mimeType: 'application/json',
+          originalWidth: parsed.width,
+          originalHeight: parsed.height,
+          workingWidth: parsed.width,
+          workingHeight: parsed.height,
+          originalDataUrl: '',
+          fileSizeBytes: file.size,
+          projectJson: text,
+        });
+      } catch {
+        setErrorMsg(t(lang, 'errInvalidProject'));
+      }
+    },
+    [lang]
+  );
+
+  const handleCreateBlankCanvas = useCallback(
+    (
+      name: string,
+      width: number,
+      height: number,
+      bgFill: string | 'transparent'
+    ) => {
+      setErrorMsg(null);
+      const info = createBlankCanvasInfo(name, width, height, bgFill);
+      setInitialMode('auto-graphic');
+      setActiveImage(info);
+    },
+    []
+  );
+
   // Global Ctrl+V / Cmd+V paste listener
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -146,7 +203,7 @@ export default function App() {
 
   const handleSaveRecentSnapshot = useCallback(
     (thumbnailDataUrl: string, mode: RemovalMode) => {
-      if (!activeImage) return;
+      if (!activeImage || !activeImage.originalDataUrl) return;
       const proj: RecentProject = {
         id: activeImage.id,
         name: activeImage.name,
@@ -243,6 +300,8 @@ export default function App() {
           onFileSelected={(file, sigMode) =>
             void handleFileLoad(file, file.name, sigMode)
           }
+          onOpenProjectFile={(file) => void handleOpenProjectFile(file)}
+          onCreateBlankCanvas={handleCreateBlankCanvas}
           onOpenCamera={() => setIsCameraOpen(true)}
           onPasteClipboard={() => void handlePasteButton()}
           onLoadSample={(url, name, sigMode) =>

@@ -4,11 +4,136 @@ export type RemovalMode = 'signature' | 'auto-graphic' | 'cloud-ai';
 
 export type ToolType =
   | 'pan'
+  | 'move-layer'
+  | 'marquee-rect'
+  | 'lasso'
+  | 'magic-wand'
+  | 'crop'
+  | 'eyedropper'
+  | 'brush-paint'
   | 'brush-restore'
   | 'brush-erase'
-  | 'keep-box'
-  | 'crop'
-  | 'eyedropper';
+  | 'clone-stamp'
+  | 'spot-heal'
+  | 'paint-bucket'
+  | 'dodge'
+  | 'burn'
+  | 'text'
+  | 'shape'
+  | 'keep-box';
+
+export type BlendMode =
+  | 'source-over'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'hard-light'
+  | 'soft-light'
+  | 'difference'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity';
+
+export type LayerType = 'raster' | 'text' | 'shape';
+
+export type ShapeKind = 'rect' | 'rounded-rect' | 'ellipse' | 'line' | 'arrow';
+
+export interface LayerAdjustments {
+  brightness: number; // -100 to 100
+  contrast: number; // -100 to 100
+  exposure: number; // -100 to 100
+  highlights: number; // -100 to 100
+  shadows: number; // -100 to 100
+  saturation: number; // -100 to 100
+  vibrance: number; // -100 to 100
+  hue: number; // -180 to 180
+  temperature: number; // -100 to 100
+  tint: number; // -100 to 100
+  redBalance: number; // -50 to 50
+  greenBalance: number; // -50 to 50
+  blueBalance: number; // -50 to 50
+}
+
+export interface LayerFilters {
+  blur: number; // 0 to 20 px
+  sharpen: number; // 0 to 100
+  vignette: number; // 0 to 100
+  grayscale: boolean;
+  sepia: boolean;
+  invert: boolean;
+}
+
+export interface TextLayerProps {
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  align: 'left' | 'center' | 'right';
+  letterSpacing: number;
+  strokeColor: string;
+  strokeWidth: number;
+  shadowBlur: number;
+}
+
+export interface ShapeLayerProps {
+  shapeKind: ShapeKind;
+  width: number;
+  height: number;
+  fillColor: string;
+  fillOpacity: number; // 0 to 100
+  strokeColor: string;
+  strokeWidth: number;
+  cornerRadius: number;
+}
+
+export interface EditorLayer {
+  id: string;
+  name: string;
+  type: LayerType;
+  visible: boolean;
+  locked: boolean;
+  opacity: number; // 0 to 100
+  blendMode: BlendMode;
+  x: number;
+  y: number;
+  scaleX: number; // 1 = 100%
+  scaleY: number;
+  rotation: number; // degrees -180 to 180
+  flipX: boolean;
+  flipY: boolean;
+  // Raster layer pixel store (in document or layer intrinsic size)
+  imageData?: ImageData;
+  // Original untouched pixel buffer for mask-restore brush & BG removal on base/imported raster layers
+  sourceData?: ImageData;
+  adjustments: LayerAdjustments;
+  filters: LayerFilters;
+  textProps?: TextLayerProps;
+  shapeProps?: ShapeLayerProps;
+}
+
+export interface SelectionMask {
+  width: number;
+  height: number;
+  mask: Uint8Array; // 0..255 selection strength per pixel
+  bounds: CropRect;
+}
+
+export interface BrushToolOptions {
+  size: number; // 2..200 px
+  hardness: number; // 0..100
+  opacity: number; // 5..100
+  tolerance: number; // 5..120 (magic wand & bucket)
+  contiguous: boolean;
+  shapeKind: ShapeKind;
+  fillShape: boolean;
+}
 
 export type PreviewMode = 'side-by-side' | 'compare' | 'edited' | 'original';
 
@@ -28,7 +153,7 @@ export type FitMode =
   | 'crop'
   | 'resize-no-stretch';
 
-export type ExportFormat = 'png' | 'jpg';
+export type ExportFormat = 'png' | 'jpg' | 'webp';
 
 export type InkColorMode = 'original' | 'black' | 'royal-blue' | 'crimson' | 'custom';
 
@@ -124,6 +249,8 @@ export interface LoadedImageInfo {
   workingHeight: number;
   originalDataUrl: string;
   fileSizeBytes: number;
+  isBlankCanvas?: boolean;
+  projectJson?: string;
 }
 
 export interface RecentProject {

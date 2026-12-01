@@ -2,12 +2,15 @@ import React, { useState } from 'react';
 import {
   Camera,
   ClipboardPaste,
+  FilePlus2,
   FolderOpen,
   Image as ImageIcon,
+  Layers,
   PenTool,
   ShieldCheck,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { t } from '../i18n/translations';
 import type { Language, RecentProject } from '../types/editor';
@@ -16,6 +19,13 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface HomeViewProps {
   lang: Language;
   onFileSelected: (file: File, forceSignatureMode?: boolean) => void;
+  onOpenProjectFile: (file: File) => void;
+  onCreateBlankCanvas: (
+    name: string,
+    width: number,
+    height: number,
+    bgFill: string | 'transparent'
+  ) => void;
   onOpenCamera: () => void;
   onPasteClipboard: () => void;
   onLoadSample: (sampleUrl: string, name: string, signatureMode: boolean) => void;
@@ -34,9 +44,18 @@ const SAMPLE_SIGNATURE_URL =
 const SAMPLE_OBJECT_URL =
   '/src/assets/images/sample_studio_object_1796055195668.jpg';
 
+const BLANK_PRESETS = [
+  { id: 'sq-1080', label: 'Square Social (1080 × 1080)', w: 1080, h: 1080 },
+  { id: 'hd-1920', label: 'Full HD Banner (1920 × 1080)', w: 1920, h: 1080 },
+  { id: 'a4-300', label: 'A4 Print 300DPI (2480 × 3508)', w: 2480, h: 3508 },
+  { id: 'passport', label: 'Passport / Form (300 × 300)', w: 300, h: 300 },
+];
+
 export const HomeView: React.FC<HomeViewProps> = ({
   lang,
   onFileSelected,
+  onOpenProjectFile,
+  onCreateBlankCanvas,
   onOpenCamera,
   onPasteClipboard,
   onLoadSample,
@@ -50,15 +69,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
   guideRef,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
+  const [isBlankModalOpen, setIsBlankModalOpen] = useState(false);
+  const [docName, setDocName] = useState('jamilpix-design');
+  const [docW, setDocW] = useState(1080);
+  const [docH, setDocH] = useState(1080);
+  const [fillMode, setFillMode] = useState<
+    'white' | 'transparent' | 'black' | 'custom'
+  >('white');
+  const [customFill, setCustomFill] = useState('#f8fafc');
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) {
+    if (!file) return;
+    if (file.name.toLowerCase().endsWith('.jamilpix')) {
+      onOpenProjectFile(file);
+    } else {
       onFileSelected(file, false);
     }
+  };
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const w = Math.max(16, Math.min(4096, Math.round(docW) || 1080));
+    const h = Math.max(16, Math.min(4096, Math.round(docH) || 1080));
+    const bg =
+      fillMode === 'transparent'
+        ? 'transparent'
+        : fillMode === 'white'
+        ? '#ffffff'
+        : fillMode === 'black'
+        ? '#000000'
+        : customFill;
+    setIsBlankModalOpen(false);
+    onCreateBlankCanvas(docName.trim() || 'jamilpix-design', w, h, bg);
   };
 
   return (
@@ -73,8 +119,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <p className="max-w-2xl text-base leading-relaxed text-slate-600">
               {t(lang, 'heroSubtitle')}
             </p>
-            <div className="pt-1">
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <PWAInstallButton lang={lang} />
+              <button
+                type="button"
+                onClick={() => setIsBlankModalOpen(true)}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <FilePlus2 className="h-4 w-4 text-blue-700" />
+                <span>{t(lang, 'newBlankCanvasBtn')}</span>
+              </button>
+
+              <label className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer">
+                <Layers className="h-4 w-4 text-slate-600" />
+                <span>{t(lang, 'openProjectBtn')}</span>
+                <input
+                  type="file"
+                  accept=".jamilpix,.json,application/json"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onOpenProjectFile(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
             </div>
           </div>
 
@@ -103,7 +172,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {t(lang, 'dropHint')}
               </p>
 
-              {/* Action Buttons Grid (All >= 44px touch targets) */}
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                 <label className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors cursor-pointer">
                   <FolderOpen className="h-4 w-4" />
@@ -321,7 +389,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </section>
 
-      {/* Short Instructions for First-Time Users */}
+      {/* Guide */}
       <section ref={guideRef} className="mt-12 border-t border-slate-200 pt-8">
         <h2 className="text-lg font-bold text-slate-900">
           {t(lang, 'guideTitle')}
@@ -353,6 +421,152 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Blank Canvas Modal */}
+      {isBlankModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <form
+            onSubmit={handleCreateSubmit}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">
+                {t(lang, 'blankModalTitle')}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsBlankModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-700">
+                {t(lang, 'blankDocNameLabel')}
+              </span>
+              <input
+                type="text"
+                value={docName}
+                onChange={(e) => setDocName(e.target.value)}
+                className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </label>
+
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {t(lang, 'blankPresetLabel')}
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {BLANK_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setDocW(p.w);
+                      setDocH(p.h);
+                    }}
+                    className={`rounded-lg border px-2.5 py-2 text-left text-xs font-medium cursor-pointer ${
+                      docW === p.w && docH === p.h
+                        ? 'border-blue-700 bg-blue-50 text-blue-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">
+                  {t(lang, 'widthLabel')} (px)
+                </span>
+                <input
+                  type="number"
+                  min={16}
+                  max={4096}
+                  value={docW}
+                  onChange={(e) => setDocW(Number(e.target.value))}
+                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 px-3 font-mono-nums text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-slate-700">
+                  {t(lang, 'heightLabel')} (px)
+                </span>
+                <input
+                  type="number"
+                  min={16}
+                  max={4096}
+                  value={docH}
+                  onChange={(e) => setDocH(Number(e.target.value))}
+                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 px-3 font-mono-nums text-sm"
+                />
+              </label>
+            </div>
+
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {t(lang, 'blankFillLabel')}
+              </span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    ['white', t(lang, 'bgWhite')],
+                    ['transparent', t(lang, 'bgTransparent')],
+                    ['black', t(lang, 'bgBlack')],
+                    ['custom', t(lang, 'inkCustom')],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setFillMode(k)}
+                    className={`min-h-[36px] rounded-lg border px-2 text-xs font-medium cursor-pointer truncate ${
+                      fillMode === k
+                        ? 'border-blue-700 bg-blue-50 text-blue-800'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              {fillMode === 'custom' && (
+                <input
+                  type="color"
+                  value={customFill}
+                  onChange={(e) => setCustomFill(e.target.value)}
+                  className="mt-2 h-9 w-14 rounded border border-slate-300 cursor-pointer"
+                />
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsBlankModalOpen(false)}
+                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {t(lang, 'cancelBtn')}
+              </button>
+              <button
+                type="submit"
+                className="min-h-[40px] rounded-lg bg-blue-700 px-5 text-xs font-bold text-white hover:bg-blue-800 cursor-pointer"
+              >
+                {t(lang, 'blankCreateBtn')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   );
 };
